@@ -202,6 +202,98 @@
       body.dark-mode #param-panel #reset-btn {
         background: #c82333;
       }
+      #outline-toggle-btn {
+        z-index: 25;
+        position: fixed;
+        top: 20px;
+        left: 20px;
+        width: 40px;
+        height: 40px;
+        background: #fff;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        text-align: center;
+        line-height: 40px;
+        font-size: 20px;
+        cursor: pointer;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+      }
+      body.dark-mode #outline-toggle-btn {
+        background: #333;
+        color: #fff;
+        border-color: #555;
+      }
+      #outline-panel {
+        z-index: 20;
+        position: fixed;
+        top: 70px;
+        left: 20px;
+        width: 280px;
+        max-height: 80vh;
+        padding: 15px;
+        background: #fff;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+        transition: all 0.3s ease;
+        overflow-y: auto;
+      }
+      #outline-panel.collapsed {
+        opacity: 0;
+        visibility: hidden;
+        transform: translateX(-20px);
+      }
+      #outline-panel.expanded {
+        opacity: 1;
+        visibility: visible;
+        transform: translateX(0);
+      }
+      body.dark-mode #outline-panel {
+        background: #222;
+        color: #fff;
+        border-color: #444;
+      }
+      #outline-panel .outline-empty {
+        color: #666;
+        font-size: 14px;
+        text-align: center;
+        padding: 20px 0;
+      }
+      body.dark-mode #outline-panel .outline-empty {
+        color: #ccc;
+      }
+      #outline-panel .outline-item {
+        padding: 4px 0;
+        cursor: pointer;
+        border-radius: 2px;
+        margin: 2px 0;
+      }
+      #outline-panel .outline-item:hover {
+        background-color: #f0f0f0;
+      }
+      body.dark-mode #outline-panel .outline-item:hover {
+        background-color: #333;
+      }
+      #outline-panel .outline-level-0 {
+        padding-left: 0px;
+        font-weight: bold;
+      }
+      #outline-panel .outline-level-1 {
+        padding-left: 15px;
+        font-size: 14px;
+      }
+      #outline-panel .outline-level-2 {
+        padding-left: 30px;
+        font-size: 13px;
+      }
+      #outline-panel .outline-level-3 {
+        padding-left: 45px;
+        font-size: 12px;
+      }
+      #outline-panel .outline-level-4 {
+        padding-left: 60px;
+        font-size: 11px;
+      }
     </style>
     <script src="./pdf.mjs" type="module"></script>
   </head>
@@ -211,6 +303,9 @@
     <input type="text" id="page-input" value="1" />
     <button id="next-page">Next Page</button>
     <div id="total"></div>
+
+    <div id="outline-toggle-btn">📚</div>
+    <div id="outline-panel" class="collapsed"></div>
 
     <div id="file-select-btn">📂</div>
     <input type="file" id="file-input" accept=".pdf" />
@@ -378,10 +473,14 @@
         const panelToggleBtn = document.getElementById('panel-toggle-btn');
         const paramPanel = document.getElementById('param-panel');
 
+        const outlineToggleBtn = document.getElementById('outline-toggle-btn');
+        const outlinePanel = document.getElementById('outline-panel');
+
         let pdfDoc = null;
         let currentPage = 1;
         let totalPages = 0;
         let pageContainer = null;
+        let outlineData = [];
 
         const defaultParams = {
           scale: 2.0,
@@ -400,19 +499,138 @@
         pdfContainer.style.marginLeft = 'auto';
         pdfContainer.style.marginRight = 'auto';
 
+        function handleOutlineItemClick(e) {
+          e.stopPropagation();
+
+          const targetItem = e.target.closest('.outline-item');
+          if (!targetItem) return;
+
+          if (targetItem.dataset.clickable !== 'true') return;
+
+          const targetPage = parseInt(targetItem.dataset.page);
+
+          if (
+            targetPage &&
+            !isNaN(targetPage) &&
+            targetPage >= 1 &&
+            targetPage <= totalPages
+          ) {
+            currentPage = targetPage;
+            pageInput.value = currentPage;
+
+            renderPage(currentPage).catch(err => {
+              console.error('Failed to render page:', err);
+            });
+          }
+        }
+
+        async function getPDFOutline() {
+          outlinePanel.innerHTML =
+            '<div class="outline-empty">Loading outline...</div>';
+          if (!pdfDoc) {
+            outlinePanel.innerHTML =
+              '<div class="outline-empty">No outline available</div>';
+            return;
+          }
+          try {
+            const outline = await pdfDoc.getOutline();
+            outlineData = [];
+
+            async function parseOutline(items, level = 0) {
+              const parsedItems = [];
+              for (const item of items) {
+                const outlineItem = {
+                  title: item.title || 'Untitled',
+                  level: level,
+                  pageNumber: null,
+                };
+
+                if (item.dest) {
+                  let dest = item.dest;
+                  if (typeof dest === 'string') {
+                    dest = await pdfDoc.getDestination(dest);
+                  }
+                  if (dest && dest[0]) {
+                    const pageIndex = await pdfDoc.getPageIndex(dest[0]);
+                    outlineItem.pageNumber = pageIndex + 1;
+                  }
+                }
+
+                parsedItems.push(outlineItem);
+
+                if (item.items && item.items.length > 0) {
+                  const childItems = await parseOutline(item.items, level + 1);
+                  parsedItems.push(...childItems);
+                }
+              }
+              return parsedItems;
+            }
+
+            outlineData = await parseOutline(outline);
+            renderOutlineItems();
+          } catch (error) {
+            console.error('Failed to get outline:', error);
+            outlinePanel.innerHTML =
+              '<div class="outline-empty">No outline available</div>';
+          }
+        }
+
+        function renderOutlineItems() {
+          outlinePanel.innerHTML = '';
+
+          outlinePanel.removeEventListener('click', handleOutlineItemClick);
+          outlinePanel.addEventListener('click', handleOutlineItemClick);
+
+          if (outlineData.length === 0) {
+            outlinePanel.innerHTML =
+              '<div class="outline-empty">No outline available</div>';
+            return;
+          }
+
+          outlineData.forEach(item => {
+            const div = document.createElement('div');
+            div.className = `outline-item outline-level-${item.level}`;
+            div.textContent =
+              item.title +
+              (item.pageNumber ? ` (Page ${item.pageNumber})` : '');
+
+            div.dataset.page = item.pageNumber
+              ? item.pageNumber.toString()
+              : '';
+
+            if (item.pageNumber) {
+              div.dataset.clickable = 'true';
+              div.style.cursor = 'pointer';
+            } else {
+              div.dataset.clickable = 'false';
+              div.style.cursor = 'default';
+              div.style.opacity = '0.7';
+            }
+            outlinePanel.appendChild(div);
+          });
+        }
+
         async function initPDF(url) {
           pdfContainer.innerHTML = 'Loading...';
           try {
-            pdfDoc = await pdfjsLib.getDocument(url).promise;
+            const loadingTask = pdfjsLib.getDocument({
+              url: url,
+              cMapUrl: './cmaps/',
+              cMapPacked: true,
+            });
+            pdfDoc = await loadingTask.promise;
             totalPages = pdfDoc.numPages;
             totalEl.innerHTML = `/${totalPages}`;
             currentPage = 1;
             pageInput.value = 1;
             await renderPage(currentPage);
+            await getPDFOutline();
           } catch (error) {
             console.error('PDF loading failed: ', error);
             pdfContainer.innerHTML =
               'PDF loading failed, please select a valid PDF file';
+            outlinePanel.innerHTML =
+              '<div class="outline-empty">No outline available</div>';
           }
         }
 
@@ -604,16 +822,42 @@
           paramPanel.classList.toggle('expanded');
         });
 
+        outlineToggleBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          outlinePanel.classList.toggle('collapsed');
+          outlinePanel.classList.toggle('expanded');
+          if (outlinePanel.classList.contains('expanded') && pdfDoc) {
+            getPDFOutline();
+          }
+        });
+
         document.body.addEventListener('click', e => {
-          const isPanelRelated =
+          const isParamPanelRelated =
             paramPanel.contains(e.target) || e.target === panelToggleBtn;
-          if (!isPanelRelated && paramPanel.classList.contains('expanded')) {
+          if (
+            !isParamPanelRelated &&
+            paramPanel.classList.contains('expanded')
+          ) {
             paramPanel.classList.add('collapsed');
             paramPanel.classList.remove('expanded');
+          }
+
+          const isOutlinePanelRelated =
+            outlinePanel.contains(e.target) || e.target === outlineToggleBtn;
+          if (
+            !isOutlinePanelRelated &&
+            outlinePanel.classList.contains('expanded')
+          ) {
+            outlinePanel.classList.add('collapsed');
+            outlinePanel.classList.remove('expanded');
           }
         });
 
         paramPanel.addEventListener('click', e => {
+          e.stopPropagation();
+        });
+
+        outlinePanel.addEventListener('click', e => {
           e.stopPropagation();
         });
 
