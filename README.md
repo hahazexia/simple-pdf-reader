@@ -2,7 +2,7 @@
 
 A lightweight, browser-based PDF reader with dark mode support and customizable styling options. This tool allows you to view PDF files directly in your browser with adjustable display parameters and a user-friendly interface.
 
-Try it out online:[https://hahazexia.github.io/pdf/](https://hahazexia.github.io/pdf/)
+Try it out online: [https://hahazexia.github.io/pdf/](https://hahazexia.github.io/pdf/)
 
 ## ✨ Features
 
